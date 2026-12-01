@@ -21,7 +21,7 @@ export default function ProjectActions({ project, labels }: ProjectActionsProps)
   if (!hasGithub && !hasLive) return null;
 
   return (
-    <div className="flex flex-wrap items-center gap-2.5 pt-3.5 border-t border-border/60 mt-auto">
+    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5 pt-2 sm:pt-2.5 border-t border-border/60">
       {hasGithub && (
         <Button
           href={project.github}
@@ -29,10 +29,10 @@ export default function ProjectActions({ project, labels }: ProjectActionsProps)
           rel="noopener noreferrer"
           variant="secondary"
           size="sm"
-          className="flex-1 min-w-[120px] justify-center text-xs font-semibold"
+          className="flex-1 min-w-[70px] sm:min-w-[100px] justify-center text-[10px] sm:text-xs font-semibold px-2 py-1.5 sm:px-3 sm:py-2"
         >
-          <Github className="size-3.5" />
-          <span>{labels?.code || 'Source code'}</span>
+          <Github className="size-3 sm:size-3.5 shrink-0" />
+          <span className="truncate">{labels?.code || 'Source code'}</span>
         </Button>
       )}
 
@@ -43,10 +43,10 @@ export default function ProjectActions({ project, labels }: ProjectActionsProps)
           rel="noopener noreferrer"
           variant="primary"
           size="sm"
-          className="flex-1 min-w-[120px] justify-center text-xs font-semibold shadow-xs"
+          className="flex-1 min-w-[70px] sm:min-w-[100px] justify-center text-[10px] sm:text-xs font-semibold px-2 py-1.5 sm:px-3 sm:py-2 shadow-xs"
         >
-          <ExternalLink className="size-3.5" />
-          <span>{labels?.live || 'Live Demo'}</span>
+          <ExternalLink className="size-3 sm:size-3.5 shrink-0" />
+          <span className="truncate">{labels?.live || 'Live Demo'}</span>
         </Button>
       )}
     </div>

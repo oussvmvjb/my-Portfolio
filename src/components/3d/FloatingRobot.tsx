@@ -14,7 +14,7 @@
  * - 100% pointer-events pass-through overlay.
  */
 
-import React, { useRef, useEffect, useState } from 'react';
+import React, { Component, Suspense, useRef, useEffect, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
@@ -23,6 +23,59 @@ import JetThrusterEffect from './JetThrusterEffect';
 import { RobotIntroProvider, useRobotIntro, IntroPhase } from './RobotIntroContext';
 import RobotIntroOverlay from './RobotIntroOverlay';
 import { updateIntroChoreography } from './RobotIntroController';
+
+const ROBOT_MODEL_URL = '/models/robot/ROBOT.glb';
+
+interface RobotErrorBoundaryProps {
+  children: React.ReactNode;
+  onFail?: () => void;
+  maxRetries?: number;
+}
+
+interface RobotErrorBoundaryState {
+  hasError: boolean;
+  retries: number;
+}
+
+/** Catches GLTF/WebGL loading failures so a transient asset error never crashes the site. */
+class RobotErrorBoundary extends Component<RobotErrorBoundaryProps, RobotErrorBoundaryState> {
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(props: RobotErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false, retries: 0 };
+  }
+
+  static getDerivedStateFromError(): Partial<RobotErrorBoundaryState> {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error) {
+    const maxRetries = this.props.maxRetries ?? 2;
+    if (this.state.retries < maxRetries) {
+      // Clear cached failed promise in suspend-react so the retry actually re-fetches
+      try {
+        useGLTF.clear(ROBOT_MODEL_URL);
+      } catch {}
+      const delayMs = 800 * (this.state.retries + 1);
+      this.retryTimer = setTimeout(() => {
+        this.setState((prev) => ({ hasError: false, retries: prev.retries + 1 }));
+      }, delayMs);
+    } else {
+      console.warn('[FloatingRobot] Failed to load 3D robot model:', error.message);
+      this.props.onFail?.();
+    }
+  }
+
+  componentWillUnmount() {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+  }
+
+  render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
+}
 
 // ─── Bone Map (29 confirmed GLB joints) ─────────────────────────────────────────
 interface BoneMap {
@@ -125,7 +178,7 @@ function CompanionModel({
   reducedMotion,
   isMobile,
 }: CompanionModelProps) {
-  const { scene } = useGLTF('/models/robot/ROBOT.glb');
+  const { scene } = useGLTF(ROBOT_MODEL_URL);
   const { viewport } = useThree();
 
   const groupRef = useRef<THREE.Group>(null);
@@ -415,23 +468,22 @@ function CompanionModel({
 
     restRef.current = rests;
 
-    // Attach thruster anchors directly to the boot soles in model coordinates:
-    // Left boot (Cube011) sole is at local [0.055, 0.240, -0.005] of thighL
-    // Right boot (Cube010) sole is at local [-0.091, 0.240, -0.004] of thighR
-    if (bones.thighL) {
-      if (footAnchorLRef.current) bones.thighL.remove(footAnchorLRef.current);
+    // Attach thruster anchors directly to the heel bones so flames track the boot soles
+    // accurately regardless of thigh/shin/foot bone rotations during all animation phases.
+    if (bones.heel02L) {
+      if (footAnchorLRef.current?.parent) footAnchorLRef.current.parent.remove(footAnchorLRef.current);
       const anchorL = new THREE.Object3D();
       anchorL.name = 'bootSoleAnchorL';
-      anchorL.position.set(0.055, 0.240, -0.005);
-      bones.thighL.add(anchorL);
+      anchorL.position.set(0, 0, 0); // origin of heel bone = boot sole
+      bones.heel02L.add(anchorL);
       footAnchorLRef.current = anchorL;
     }
-    if (bones.thighR) {
-      if (footAnchorRRef.current) bones.thighR.remove(footAnchorRRef.current);
+    if (bones.heel02R) {
+      if (footAnchorRRef.current?.parent) footAnchorRRef.current.parent.remove(footAnchorRRef.current);
       const anchorR = new THREE.Object3D();
       anchorR.name = 'bootSoleAnchorR';
-      anchorR.position.set(-0.091, 0.240, -0.004);
-      bones.thighR.add(anchorR);
+      anchorR.position.set(0, 0, 0); // origin of heel bone = boot sole
+      bones.heel02R.add(anchorR);
       footAnchorRRef.current = anchorR;
     }
 
@@ -449,8 +501,8 @@ function CompanionModel({
     );
 
     return () => {
-      if (bones.thighL && footAnchorLRef.current) bones.thighL.remove(footAnchorLRef.current);
-      if (bones.thighR && footAnchorRRef.current) bones.thighR.remove(footAnchorRRef.current);
+      if (footAnchorLRef.current?.parent) footAnchorLRef.current.parent.remove(footAnchorLRef.current);
+      if (footAnchorRRef.current?.parent) footAnchorRRef.current.parent.remove(footAnchorRRef.current);
       footAnchorLRef.current = null;
       footAnchorRRef.current = null;
       matYellow.dispose();
@@ -535,15 +587,19 @@ function CompanionModel({
       });
 
       groupRef.current.position.copy(currentPosRef.current);
-      groupRef.current.rotation.set(
-        bodyRotRef.current.x,
-        bodyRotRef.current.y,
-        bodyRotRef.current.z
-      );
+      // Skip Euler override when intro choreography directly drives quaternion (e.g. backflip)
+      if (!groupRef.current.userData.introQuaternionManaged) {
+        groupRef.current.rotation.set(
+          bodyRotRef.current.x,
+          bodyRotRef.current.y,
+          bodyRotRef.current.z
+        );
+      }
     } else {
       // ═════════════════════════════════════════════════════════════════════════
       // ── AUTONOMOUS COMPANION STATE MACHINE ──
       // ═════════════════════════════════════════════════════════════════════════
+      groupRef.current.userData.introQuaternionManaged = false;
       groupRef.current.scale.setScalar(companionScale);
       if (matEyesRef.current) matEyesRef.current.emissiveIntensity = 2.8;
 
@@ -881,39 +937,44 @@ function CompanionModel({
         (targetIntensity - thrusterIntensityRef.current) * (1 - Math.exp(-4.5 * safeDt));
     }
 
-    // Anchors are physically attached at the boot soles (Cube011 & Cube010)
+    // ── Track heel bone positions → position thrusters at boot soles ──
+    // Scale thrusters to match the robot's current scale (heroScale during intro,
+    // companionScale during idle). Flames always point straight down (world -Y).
+    if (groupRef.current) {
+      const tScale = groupRef.current.scale.x / companionScale;
+      if (thrusterLRef.current) thrusterLRef.current.scale.setScalar(tScale);
+      if (thrusterRRef.current) thrusterRRef.current.scale.setScalar(tScale);
+    }
+
     if (footAnchorLRef.current && thrusterLRef.current) {
       footAnchorLRef.current.getWorldPosition(_footWPosL);
       thrusterLRef.current.position.copy(_footWPosL);
-      thrusterLRef.current.quaternion.copy(groupRef.current.quaternion);
+      // No quaternion override — JetThrusterEffect cones point -Y (downward) in world space
     }
 
     if (footAnchorRRef.current && thrusterRRef.current) {
       footAnchorRRef.current.getWorldPosition(_footWPosR);
       thrusterRRef.current.position.copy(_footWPosR);
-      thrusterRRef.current.quaternion.copy(groupRef.current.quaternion);
     }
   });
-
-  const thrusterScale = groupRef.current ? groupRef.current.scale.x / 0.20 : 1.0;
 
   return (
     <>
       <group ref={groupRef}>
         <primitive object={scene} />
       </group>
+      {/* Thrusters are siblings of the robot group so their position tracks heel world coords
+          and their scale is updated each frame via thrusterLRef.current.scale in useFrame */}
       <group ref={thrusterLRef}>
         <JetThrusterEffect
           intensityRef={thrusterIntensityRef}
           reducedMotion={reducedMotion}
-          scale={thrusterScale}
         />
       </group>
       <group ref={thrusterRRef}>
         <JetThrusterEffect
           intensityRef={thrusterIntensityRef}
           reducedMotion={reducedMotion}
-          scale={thrusterScale}
         />
       </group>
     </>
@@ -923,6 +984,7 @@ function CompanionModel({
 // ─── Global Floating Wrapper Component ─────────────────────────────────────────
 function FloatingRobotInner() {
   const { primary } = useTheme();
+  const { skipIntro } = useRobotIntro();
 
   const pointerRef = useRef({ x: 0, y: 0, movedAt: 0 });
   const scrollRef = useRef({ velocity: 0, direction: 1, lastY: 0, lastTime: 0 });
@@ -989,36 +1051,42 @@ function FloatingRobotInner() {
         aria-hidden="true"
         style={{ pointerEvents: 'none' }}
       >
-        <Canvas
-          camera={{ position: [0, 0, 7.5], fov: 45 }}
-          gl={{
-            antialias: true,
-            alpha: true,
-            powerPreference: 'high-performance',
-          }}
-          dpr={isMobile ? [1, 1.25] : [1, 1.5]}
-          style={{ pointerEvents: 'none' }}
-        >
-          {/* Studio Lighting tuned for metallic yellow and glossy black */}
-          <ambientLight intensity={1.1} />
-          {/* Key light shining down from top-right */}
-          <directionalLight position={[4, 7, 5]} intensity={2.0} />
-          {/* Secondary fill light from left */}
-          <directionalLight position={[-5, 4, 3]} intensity={1.2} color="#ffffff" />
-          {/* Warm automotive rim light */}
-          <directionalLight position={[2, -3, -4]} intensity={1.8} color="#FFBE00" />
-          {/* Cyan optical bounce light */}
-          <pointLight position={[3, 2, 4]} intensity={0.9} color="#00CFFF" />
-          <pointLight position={[-2, -2, 2]} intensity={0.5} color="#ffffff" />
+        <RobotErrorBoundary onFail={skipIntro} maxRetries={0}>
+          <Canvas
+            camera={{ position: [0, 0, 7.5], fov: 45 }}
+            gl={{
+              antialias: true,
+              alpha: true,
+              powerPreference: 'high-performance',
+            }}
+            dpr={isMobile ? [1, 1.25] : [1, 1.5]}
+            style={{ pointerEvents: 'none' }}
+          >
+            {/* Studio Lighting tuned for metallic yellow and glossy black */}
+            <ambientLight intensity={1.1} />
+            {/* Key light shining down from top-right */}
+            <directionalLight position={[4, 7, 5]} intensity={2.0} />
+            {/* Secondary fill light from left */}
+            <directionalLight position={[-5, 4, 3]} intensity={1.2} color="#ffffff" />
+            {/* Warm automotive rim light */}
+            <directionalLight position={[2, -3, -4]} intensity={1.8} color="#FFBE00" />
+            {/* Cyan optical bounce light */}
+            <pointLight position={[3, 2, 4]} intensity={0.9} color="#00CFFF" />
+            <pointLight position={[-2, -2, 2]} intensity={0.5} color="#ffffff" />
 
-          <CompanionModel
-            primaryColor={primary}
-            pointerRef={pointerRef}
-            scrollRef={scrollRef}
-            reducedMotion={reducedMotion}
-            isMobile={isMobile}
-          />
-        </Canvas>
+            <RobotErrorBoundary onFail={skipIntro} maxRetries={2}>
+              <Suspense fallback={null}>
+                <CompanionModel
+                  primaryColor={primary}
+                  pointerRef={pointerRef}
+                  scrollRef={scrollRef}
+                  reducedMotion={reducedMotion}
+                  isMobile={isMobile}
+                />
+              </Suspense>
+            </RobotErrorBoundary>
+          </Canvas>
+        </RobotErrorBoundary>
       </div>
     </>
   );

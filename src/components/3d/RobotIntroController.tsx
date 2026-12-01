@@ -4,7 +4,7 @@
  * RobotIntroController.tsx — Cinematic Transformers-Style Intro Choreography
  *
  * State Sequence:
- *   loading → arrival → wakeUp → wave → rotate360 → takeoff → backflip → flying → exitRight → reveal → returnFromLeft → companionIdle
+ *   loading → arrival → wakeUp → wave → rotate360 → takeoff → backflip → flying → exitRight → reveal → returnFromRight → companionIdle
  *
  * Controls:
  * - Real asset readiness tracking
@@ -21,6 +21,11 @@ import { IntroPhase } from './RobotIntroContext';
 const _axisX = new THREE.Vector3(1, 0, 0);
 const _axisY = new THREE.Vector3(0, 1, 0);
 const _axisZ = new THREE.Vector3(0, 0, 1);
+
+// Module-level scratch quaternions — zero per-frame allocations
+const _qFacing = new THREE.Quaternion();
+const _qPitch  = new THREE.Quaternion();
+const _qRoll   = new THREE.Quaternion();
 
 function localDelta(axis: THREE.Vector3, angle: number): THREE.Quaternion {
   return new THREE.Quaternion().setFromAxisAngle(axis, angle);
@@ -284,35 +289,47 @@ export function updateIntroChoreography({
       break;
     }
 
-    // ── 7. BACKFLIP: Controlled 360° pitch flip with procedural leg tuck ─────
+    // ── 7. BACKFLIP: Realistic 360° backward somersault using Quaternion composition ──
     case 'backflip': {
-      const p = Math.min(1, elapsed / 1.8);
+      const p = Math.min(1, elapsed / 1.5);
+      // Cubic ease-in-out for tight, explosive flip timing
+      const easeFlip = p < 0.5
+        ? 4 * p * p * p
+        : 1 - Math.pow(-2 * p + 2, 3) / 2;
 
-      // Vertical parabolic vault arc: starts at 0.22, vaults to 0.75, returns to 0.22
-      const vaultY = 0.22 + Math.sin(p * Math.PI) * 0.55;
+      // Vertical parabolic vault arc: starts at 0.22, vaults to 0.80, returns to 0.22
+      const vaultY = 0.22 + Math.sin(p * Math.PI) * 0.58;
       currentPos.x = 0;
       currentPos.y = vaultY;
       currentPos.z = 0;
 
-      // Full 360° pitch rotation along X axis (backwards flip facing visitor)
-      bodyRot.x = -p * Math.PI * 2;
-      bodyRot.y = INTRO_FACE_Y;
-      bodyRot.z = 0;
+      // ── Quaternion composition for a true backward somersault ──
+      // qFacing: robot's base yaw so eyes face the camera (+Z direction)
+      // qPitch : backward rotation around the robot's shoulder axis (world X)
+      // Combined: qPitch * qFacing → pitch applied AFTER yaw so flip axis is
+      //   the robot's own shoulder-to-shoulder axis, not the world Z-axis.
+      _qFacing.setFromAxisAngle(_axisY, INTRO_FACE_Y);
+      _qPitch.setFromAxisAngle(_axisX, -easeFlip * Math.PI * 2);
+      group.quaternion.copy(_qPitch).multiply(_qFacing);
+
+      // Signal FloatingRobot's frame loop not to overwrite with Euler bodyRot
+      group.userData.introQuaternionManaged = true;
 
       // Maximum thruster fire
       thrusterIntensityRef.current = 1.0;
 
       // Procedural tuck at flip apex (legs bend inward, arms tuck)
       const tuck = Math.sin(p * Math.PI);
-      if (bones.thighL) slerpBone(bones.thighL, R(bones.thighL), localDelta(_axisX, -0.9 * tuck), 14, safeDt);
-      if (bones.thighR) slerpBone(bones.thighR, R(bones.thighR), localDelta(_axisX, -0.9 * tuck), 14, safeDt);
-      if (bones.shinL) slerpBone(bones.shinL, R(bones.shinL), localDelta(_axisX, 0.8 * tuck), 14, safeDt);
-      if (bones.shinR) slerpBone(bones.shinR, R(bones.shinR), localDelta(_axisX, 0.8 * tuck), 14, safeDt);
+      if (bones.thighL) slerpBone(bones.thighL, R(bones.thighL), localDelta(_axisX, -1.1 * tuck), 16, safeDt);
+      if (bones.thighR) slerpBone(bones.thighR, R(bones.thighR), localDelta(_axisX, -1.1 * tuck), 16, safeDt);
+      if (bones.shinL)  slerpBone(bones.shinL,  R(bones.shinL),  localDelta(_axisX,  0.9 * tuck), 16, safeDt);
+      if (bones.shinR)  slerpBone(bones.shinR,  R(bones.shinR),  localDelta(_axisX,  0.9 * tuck), 16, safeDt);
 
-      if (bones.upperArmL) slerpBone(bones.upperArmL, R(bones.upperArmL), localDelta(_axisZ, 0.45 * tuck), 10, safeDt);
-      if (bones.upperArmR) slerpBone(bones.upperArmR, R(bones.upperArmR), localDelta(_axisZ, -0.45 * tuck), 10, safeDt);
+      if (bones.upperArmL) slerpBone(bones.upperArmL, R(bones.upperArmL), localDelta(_axisZ,  0.6 * tuck), 12, safeDt);
+      if (bones.upperArmR) slerpBone(bones.upperArmR, R(bones.upperArmR), localDelta(_axisZ, -0.6 * tuck), 12, safeDt);
 
-      if (elapsed >= 1.8) {
+      if (elapsed >= 1.5) {
+        group.userData.introQuaternionManaged = false;
         setPhase('flying');
       }
       break;
@@ -376,18 +393,18 @@ export function updateIntroChoreography({
 
       // Once off-screen and overlay fading starts (0.7s), queue return
       if (elapsed >= 0.7) {
-        setPhase('returnFromLeft');
+        setPhase('returnFromRight');
       }
       break;
     }
 
-    // ── 11. RETURN FROM LEFT: Swoops in from left, transitions to top-right ───
-    case 'returnFromLeft': {
+    // ── 11. RETURN FROM RIGHT: Swoops in from right edge, curves to top-right ──
+    case 'returnFromRight': {
       const p = Math.min(1, elapsed / 2.0);
       const ease = p * p * (3 - 2 * p); // smooth s-curve flight path
 
-      // Swoop in from off-screen left into home anchor
-      const startX = -halfW * 1.3;
+      // Enter from off-screen RIGHT into home anchor
+      const startX = halfW + 2.6;
       const startY = homeY + 0.35;
 
       currentPos.x = THREE.MathUtils.lerp(startX, homeX, ease);

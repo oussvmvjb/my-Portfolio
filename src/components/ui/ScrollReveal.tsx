@@ -12,8 +12,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
 gsap.registerPlugin(ScrollTrigger);
 
-const useIsomorphicLayoutEffect =
-  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const useIsomorphicLayoutEffect = useEffect;
 
 export interface ScrollRevealProps {
   children: ReactNode;
@@ -163,23 +162,28 @@ export default function ScrollReveal({
         if (isTopElement) {
           tl.play();
         } else {
-          const trigger = ScrollTrigger.create({
-            trigger: heading,
-            start,
-            once: true,
-            toggleActions: 'play none none none',
-            onEnter: () => tl.play(),
-          });
+          try {
+            const trigger = ScrollTrigger.create({
+              trigger: heading,
+              start: start || 'top 85%',
+              end: 'bottom top',
+              once: true,
+              toggleActions: 'play none none none',
+              onEnter: () => tl.play(),
+            });
 
-          return () => {
-            trigger.kill();
-            tl.kill();
-            gsap.set([...contentBlocks, headerContainer], { clearProps: 'all' });
-          };
+            return () => {
+              try { trigger.kill(); } catch {}
+              try { tl.kill(); } catch {}
+              gsap.set([...contentBlocks, headerContainer], { clearProps: 'all' });
+            };
+          } catch {
+            tl.play();
+          }
         }
 
         return () => {
-          tl.kill();
+          try { tl.kill(); } catch {}
           gsap.set([...contentBlocks, headerContainer], { clearProps: 'all' });
         };
       } else {
@@ -220,23 +224,28 @@ export default function ScrollReveal({
         if (isTopElement) {
           tl.play();
         } else {
-          const trigger = ScrollTrigger.create({
-            trigger: el,
-            start,
-            once: true,
-            toggleActions: 'play none none none',
-            onEnter: () => tl.play(),
-          });
+          try {
+            const trigger = ScrollTrigger.create({
+              trigger: el,
+              start: start || 'top 85%',
+              end: 'bottom top',
+              once: true,
+              toggleActions: 'play none none none',
+              onEnter: () => tl.play(),
+            });
 
-          return () => {
-            trigger.kill();
-            tl.kill();
-            gsap.set(targets, { clearProps: 'all' });
-          };
+            return () => {
+              try { trigger.kill(); } catch {}
+              try { tl.kill(); } catch {}
+              gsap.set(targets, { clearProps: 'all' });
+            };
+          } catch {
+            tl.play();
+          }
         }
 
         return () => {
-          tl.kill();
+          try { tl.kill(); } catch {}
           gsap.set(targets, { clearProps: 'all' });
         };
       }

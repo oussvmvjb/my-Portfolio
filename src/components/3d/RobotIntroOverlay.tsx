@@ -5,25 +5,32 @@ import { useRobotIntro, IntroPhase } from './RobotIntroContext';
 import { Sparkles, Zap, Shield, Radio, ChevronRight } from 'lucide-react';
 
 export default function RobotIntroOverlay() {
-  const { phase, progress, statusText, skipIntro, isIntroActive } = useRobotIntro();
+  const { phase, progress, statusText, skipIntro, hasMounted, introCompleted } = useRobotIntro();
   const [visible, setVisible] = useState(true);
   const [fading, setFading] = useState(false);
 
+  // If already completed in localStorage or unmounted, don't show
+  useEffect(() => {
+    if (introCompleted || phase === 'companionIdle') {
+      setVisible(false);
+    }
+  }, [introCompleted, phase]);
+
   // Handle fade out when intro enters reveal phase
   useEffect(() => {
-    if (phase === 'reveal' || phase === 'returnFromLeft' || phase === 'companionIdle') {
+    if (phase === 'reveal' || phase === 'returnFromRight' || phase === 'companionIdle') {
       setFading(true);
       const timer = setTimeout(() => {
         setVisible(false);
       }, 1000);
       return () => clearTimeout(timer);
-    } else {
+    } else if (hasMounted && !introCompleted) {
       setFading(false);
       setVisible(true);
     }
-  }, [phase]);
+  }, [phase, hasMounted, introCompleted]);
 
-  if (!visible) return null;
+  if (!hasMounted || introCompleted || !visible) return null;
 
   return (
     <div

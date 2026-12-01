@@ -48,24 +48,35 @@ export default function ProjectsSection({ content }: SectionProps) {
     });
   });
 
-  // Staggered GSAP entrance animation
+  const isFirstMountRef = useRef(true);
+
+  // Staggered GSAP entrance animation when category filter changes
   useEffect(() => {
+    if (isFirstMountRef.current) {
+      isFirstMountRef.current = false;
+      return;
+    }
     if (!gridRef.current) return;
     const cards = gridRef.current.querySelectorAll(':scope > div');
     gsap.fromTo(
       cards,
-      { opacity: 0, y: 32, scale: 0.97 },
+      { opacity: 0, y: 20, scale: 0.98 },
       {
         opacity: 1,
         y: 0,
         scale: 1,
-        duration: 0.5,
-        stagger: 0.06,
+        duration: 0.4,
+        stagger: 0.04,
         ease: 'power3.out',
         clearProps: 'transform,opacity',
       }
     );
-    setTimeout(() => ScrollTrigger.refresh(), 60);
+    const id = requestAnimationFrame(() => {
+      try {
+        ScrollTrigger.refresh();
+      } catch {}
+    });
+    return () => cancelAnimationFrame(id);
   }, [activeFilter]);
 
   return (
@@ -80,7 +91,7 @@ export default function ProjectsSection({ content }: SectionProps) {
             <button
               key={key}
               onClick={() => setActiveFilter(key)}
-              className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer font-display ${
+              className={`px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer font-display ${
                 isActive
                   ? 'bg-primary text-primary-fg shadow-md shadow-primary/25 scale-105 border border-primary'
                   : 'bg-surface/80 text-muted hover:text-fg border border-border/70 hover:border-border'
@@ -96,10 +107,10 @@ export default function ProjectsSection({ content }: SectionProps) {
         </span>
       </div>
 
-      {/* ── Responsive Grid: 3 cards per row on desktop, 2 on tablet/mobile ── */}
+      {/* ── Responsive Grid: 2 cards per row on phone/tablet, 3 on desktop ── */}
       <div
         ref={gridRef}
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 items-stretch"
+        className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5 lg:gap-6 items-stretch"
       >
         {filteredItems.map((project) => (
           <div key={project.id} className="h-full flex flex-col transition-all duration-300">

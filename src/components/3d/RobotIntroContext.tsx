@@ -3,18 +3,18 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 
 export type IntroPhase =
-  | 'loading'        // Assets loading, cyber backdrop, progress bar
-  | 'arrival'        // Robot flies down from high into screen center
-  | 'wakeUp'         // Optics power on (cyan pulse), diagnostics lock
-  | 'wave'           // Friendly robotic greeting wave + head tilt
-  | 'rotate360'      // 360-degree body turntable showcasing Bumblebee armor
-  | 'takeoff'        // Thrusters surge, lifting into hover
-  | 'backflip'       // Controlled 360-degree backflip with leg tuck
-  | 'flying'         // Dynamic flight hover, checks app readiness
-  | 'exitRight'      // Full throttle burst off right edge of viewport
-  | 'reveal'         // Backdrop dissolves, portfolio revealed
-  | 'returnFromLeft' // Robot re-enters from left, glides to top-right home
-  | 'companionIdle'; // Transition complete, autonomous companion active
+  | 'loading'         // Assets loading, cyber backdrop, progress bar
+  | 'arrival'         // Robot flies down from high into screen center
+  | 'wakeUp'          // Optics power on (cyan pulse), diagnostics lock
+  | 'wave'            // Friendly robotic greeting wave + head tilt
+  | 'rotate360'       // 360-degree body turntable showcasing Bumblebee armor
+  | 'takeoff'         // Anticipation dip + explosive thruster surge
+  | 'backflip'        // Realistic 360-degree backward somersault with leg tuck
+  | 'flying'          // Dynamic aerodynamic flight hover facing visitor
+  | 'exitRight'       // Banks right and accelerates off the right edge of viewport
+  | 'reveal'          // Backdrop dissolves, website content revealed
+  | 'returnFromRight' // Robot re-enters from beyond the right edge, curves to top-right home
+  | 'companionIdle';  // Autonomous companion active in top-right corner
 
 interface RobotIntroContextType {
   phase: IntroPhase;
@@ -23,7 +23,10 @@ interface RobotIntroContextType {
   statusText: string;
   isAppReady: boolean;
   skipIntro: () => void;
-  isIntroActive: boolean; // true until reveal completes
+  replayIntro: () => void;
+  isIntroActive: boolean;
+  hasMounted: boolean;
+  introCompleted: boolean;
 }
 
 const RobotIntroContext = createContext<RobotIntroContextType | null>(null);
@@ -36,6 +39,8 @@ export function useRobotIntro() {
   return context;
 }
 
+const STORAGE_KEY = 'robot-intro-completed-v1';
+
 const STATUS_MESSAGES: Record<string, string> = {
   loading: 'INITIALIZING AUTOBOT PROTOCOL // NEXUS-01',
   arrival: 'INCOMING CARRIER SIGNAL DETECTED',
@@ -43,11 +48,11 @@ const STATUS_MESSAGES: Record<string, string> = {
   wave: 'GREETINGS, VISITOR // ESTABLISHING HANDSHAKE',
   rotate360: 'ARMOR INTEGRITY 100% // SCALING DEFENSE PLATES',
   takeoff: 'ENGAGING ENERGON THRUSTERS // FULL THROTTLE',
-  backflip: 'AEROBATIC STABILIZATION // GYRO MATRIX ACTIVE',
+  backflip: 'AEROBATIC SOMERSAULT // GYRO MATRIX ACTIVE',
   flying: 'ALL SYSTEMS SYNCHRONIZED // STANDBY FOR REVEAL',
   exitRight: 'DISENGAGING LAUNCH MATRIX // DEPLOYING PORTFOLIO',
   reveal: 'SYSTEMS ONLINE // WELCOME TO MY PORTFOLIO',
-  returnFromLeft: 'COMPANION MODE ENGAGED // REPOSITIONING',
+  returnFromRight: 'COMPANION MODE ENGAGED // REPOSITIONING',
   companionIdle: 'AUTONOMOUS RECONNAISSANCE MODE ACTIVE',
 };
 
@@ -56,35 +61,66 @@ export function RobotIntroProvider({ children }: { children: React.ReactNode }) 
   const [progress, setProgress] = useState(0);
   const [isAppReady, setIsAppReady] = useState(false);
   const [statusText, setStatusText] = useState(STATUS_MESSAGES.loading);
+  const [hasMounted, setHasMounted] = useState(false);
+  const [introCompleted, setIntroCompleted] = useState<boolean>(false);
 
   const mountedTimeRef = useRef(0);
   const appReadyRef = useRef(false);
 
-  // Skip intro helper
+  // Skip intro helper — marks intro completed in storage
   const skipIntro = useCallback(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY, 'true');
+      }
+    } catch {}
+    setIntroCompleted(true);
     setPhase('companionIdle');
     setProgress(100);
     setStatusText(STATUS_MESSAGES.companionIdle);
   }, []);
 
-  // Update status message when phase changes
-  useEffect(() => {
-    if (STATUS_MESSAGES[phase]) {
-      setStatusText(STATUS_MESSAGES[phase]);
-    }
-  }, [phase]);
+  // Replay intro helper — clears completed state and restarts from loading
+  const replayIntro = useCallback(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem(STORAGE_KEY);
+      }
+    } catch {}
+    setIntroCompleted(false);
+    setProgress(0);
+    setPhase('loading');
+    setStatusText(STATUS_MESSAGES.loading);
+  }, []);
 
-  // Real Application Readiness Monitor
+  // Expose replay helper to window for easy manual testing in browser console
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      (window as unknown as { __replayRobotIntro?: () => void }).__replayRobotIntro = replayIntro;
+    }
+  }, [replayIntro]);
+
+  // Initial client mount check — read localStorage ONLY on the client to avoid hydration mismatch
+  useEffect(() => {
+    setHasMounted(true);
     mountedTimeRef.current = performance.now();
 
-    // Check prefers-reduced-motion: if enabled, skip long cinematic
-    if (typeof window !== 'undefined') {
-      const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-      if (media.matches) {
-        skipIntro();
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored === 'true') {
+        setIntroCompleted(true);
+        setPhase('companionIdle');
+        setProgress(100);
+        setStatusText(STATUS_MESSAGES.companionIdle);
         return;
       }
+    } catch {}
+
+    // Check prefers-reduced-motion: if enabled, skip cinematic intro
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (media.matches) {
+      skipIntro();
+      return;
     }
 
     let isCancelled = false;
@@ -92,12 +128,10 @@ export function RobotIntroProvider({ children }: { children: React.ReactNode }) 
     // Track multiple readiness criteria
     const checkReadiness = async () => {
       try {
-        // 1. Wait for document fonts
         if (typeof document !== 'undefined' && document.fonts) {
           await document.fonts.ready;
         }
 
-        // 2. Wait for document complete or window load
         if (typeof document !== 'undefined' && document.readyState !== 'complete') {
           await new Promise<void>((resolve) => {
             const onComplete = () => {
@@ -105,12 +139,10 @@ export function RobotIntroProvider({ children }: { children: React.ReactNode }) 
               resolve();
             };
             window.addEventListener('load', onComplete, { once: true });
-            // Fallback timeout in case load event already fired
             setTimeout(resolve, 1500);
           });
         }
 
-        // 3. Extra frame for initial hydration / paint
         await new Promise((r) => requestAnimationFrame(r));
 
         if (!isCancelled) {
@@ -139,6 +171,25 @@ export function RobotIntroProvider({ children }: { children: React.ReactNode }) 
     };
   }, [skipIntro]);
 
+  // When phase reaches companionIdle, persist completion state
+  useEffect(() => {
+    if (phase === 'companionIdle') {
+      try {
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(STORAGE_KEY, 'true');
+        }
+      } catch {}
+      setIntroCompleted(true);
+    }
+  }, [phase]);
+
+  // Update status message when phase changes
+  useEffect(() => {
+    if (STATUS_MESSAGES[phase]) {
+      setStatusText(STATUS_MESSAGES[phase]);
+    }
+  }, [phase]);
+
   // Loading progress bar simulation smoothly tracking real readiness
   useEffect(() => {
     if (phase !== 'loading' && phase !== 'arrival') {
@@ -148,11 +199,9 @@ export function RobotIntroProvider({ children }: { children: React.ReactNode }) 
 
     let current = 0;
     const interval = setInterval(() => {
-      // If app is ready, fast-forward to 100%
       if (appReadyRef.current) {
         current += Math.random() * 15 + 10;
       } else {
-        // Gradually climb to 88% while waiting
         const targetMax = 88;
         if (current < targetMax) {
           current += Math.random() * 4 + 2;
@@ -180,7 +229,7 @@ export function RobotIntroProvider({ children }: { children: React.ReactNode }) 
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [phase, skipIntro]);
 
-  const isIntroActive = phase !== 'companionIdle';
+  const isIntroActive = hasMounted && !introCompleted && phase !== 'companionIdle';
 
   return (
     <RobotIntroContext.Provider
@@ -191,11 +240,13 @@ export function RobotIntroProvider({ children }: { children: React.ReactNode }) 
         statusText,
         isAppReady,
         skipIntro,
+        replayIntro,
         isIntroActive,
+        hasMounted,
+        introCompleted,
       }}
     >
       {children}
     </RobotIntroContext.Provider>
   );
 }
-
