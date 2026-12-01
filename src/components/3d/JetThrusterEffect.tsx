@@ -37,26 +37,26 @@ export default function JetThrusterEffect({
   // By pre-translating so the base circle is at y = 0, mesh.scale.y scales only
   // the length of the flame downwards — the base never separates from the foot!
   const innerGeo = useMemo(() => {
-    const geo = new THREE.ConeGeometry(0.026, 0.15, 12);
+    const geo = new THREE.ConeGeometry(0.038, 0.17, 16);
     // Invert so base is up (+Y) and apex is down (-Y)
     geo.rotateX(Math.PI);
-    // Shift so base is at y = 0, apex is at y = -0.15
-    geo.translate(0, -0.075, 0);
+    // Shift so base is at y = 0, apex is at y = -0.17
+    geo.translate(0, -0.085, 0);
     return geo;
   }, []);
 
   const outerGeo = useMemo(() => {
-    const geo = new THREE.ConeGeometry(0.048, 0.24, 12);
+    const geo = new THREE.ConeGeometry(0.068, 0.27, 16);
     geo.rotateX(Math.PI);
-    // Shift so base is at y = 0, apex is at y = -0.24
-    geo.translate(0, -0.12, 0);
+    // Shift so base is at y = 0, apex is at y = -0.27
+    geo.translate(0, -0.135, 0);
     return geo;
   }, []);
 
-  // Nozzle collar ring at the base (y = 0) to physically link boot sole to flame
+  // Glowing plasma emitter core at the base (y = 0) uniting the dual-boot exhaust
   const nozzleGeo = useMemo(() => {
-    const geo = new THREE.CylinderGeometry(0.034, 0.038, 0.014, 12);
-    geo.translate(0, 0.007, 0); // sits slightly inside the sole
+    const geo = new THREE.CylinderGeometry(0.044, 0.052, 0.01, 16);
+    geo.translate(0, 0.005, 0);
     return geo;
   }, []);
 

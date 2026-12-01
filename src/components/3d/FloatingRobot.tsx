@@ -205,10 +205,9 @@ function CompanionModel({
   const heroScale = isMobile ? 0.34 : 0.46;
   const companionScale = isMobile ? 0.15 : 0.20;
 
-  // ── Jet Thruster refs ────────────────────────────────────────────────────────
-  const thrusterLRef = useRef<THREE.Group>(null);
-  const thrusterRRef = useRef<THREE.Group>(null);
-  // Anchors attached directly to the boot soles in model coordinates
+  // ── Jet Thruster ref (single united flame centered between both boots) ─────
+  const thrusterRef = useRef<THREE.Group>(null);
+  // Anchors attached directly to thighL/thighR at exact boot-sole coordinates
   const footAnchorLRef = useRef<THREE.Object3D | null>(null);
   const footAnchorRRef = useRef<THREE.Object3D | null>(null);
   // Shared intensity ref (0.0–1.0) — written in useFrame, read by JetThrusterEffect
@@ -216,7 +215,6 @@ function CompanionModel({
   // Stable cached vectors (useRef so they're not recreated on render)
   const _footWPosL = useRef(new THREE.Vector3()).current;
   const _footWPosR = useRef(new THREE.Vector3()).current;
-  const _downVec = useRef(new THREE.Vector3()).current;
 
   // ── Physics Position & Spatial Target ──
   // Starts at TOP-RIGHT of the viewport
@@ -468,22 +466,24 @@ function CompanionModel({
 
     restRef.current = rests;
 
-    // Attach thruster anchors directly to the heel bones so flames track the boot soles
-    // accurately regardless of thigh/shin/foot bone rotations during all animation phases.
-    if (bones.heel02L) {
+    // Attach thruster anchors to thighL / thighR at the exact rendered bottom-center
+    // of the boot meshes (Cube011 / Cube010, which are 100% bound to thighL / thighR).
+    // Note: heel02L/heel02R in ROBOT.glb sit ~1.68 units below the boots, so anchoring
+    // to thighL/thighR keeps the united flame flush with the boot soles at all times.
+    if (bones.thighL) {
       if (footAnchorLRef.current?.parent) footAnchorLRef.current.parent.remove(footAnchorLRef.current);
       const anchorL = new THREE.Object3D();
       anchorL.name = 'bootSoleAnchorL';
-      anchorL.position.set(0, 0, 0); // origin of heel bone = boot sole
-      bones.heel02L.add(anchorL);
+      anchorL.position.set(0.05529, 0.23941, -0.00566);
+      bones.thighL.add(anchorL);
       footAnchorLRef.current = anchorL;
     }
-    if (bones.heel02R) {
+    if (bones.thighR) {
       if (footAnchorRRef.current?.parent) footAnchorRRef.current.parent.remove(footAnchorRRef.current);
       const anchorR = new THREE.Object3D();
       anchorR.name = 'bootSoleAnchorR';
-      anchorR.position.set(0, 0, 0); // origin of heel bone = boot sole
-      bones.heel02R.add(anchorR);
+      anchorR.position.set(-0.09144, 0.23930, -0.00416);
+      bones.thighR.add(anchorR);
       footAnchorRRef.current = anchorR;
     }
 
@@ -937,24 +937,24 @@ function CompanionModel({
         (targetIntensity - thrusterIntensityRef.current) * (1 - Math.exp(-4.5 * safeDt));
     }
 
-    // ── Track heel bone positions → position thrusters at boot soles ──
-    // Scale thrusters to match the robot's current scale (heroScale during intro,
-    // companionScale during idle). Flames always point straight down (world -Y).
+    // ── Track boot-sole midpoint → position single united thruster under feet ──
+    // Flush matrixWorld first so getWorldPosition reflects THIS frame's movement/pose
+    // instead of lagging 1 frame behind.
     if (groupRef.current) {
+      groupRef.current.updateMatrixWorld(true);
       const tScale = groupRef.current.scale.x / companionScale;
-      if (thrusterLRef.current) thrusterLRef.current.scale.setScalar(tScale);
-      if (thrusterRRef.current) thrusterRRef.current.scale.setScalar(tScale);
+      if (thrusterRef.current) thrusterRef.current.scale.setScalar(tScale);
     }
 
-    if (footAnchorLRef.current && thrusterLRef.current) {
+    if (thrusterRef.current && footAnchorLRef.current && footAnchorRRef.current) {
       footAnchorLRef.current.getWorldPosition(_footWPosL);
-      thrusterLRef.current.position.copy(_footWPosL);
-      // No quaternion override — JetThrusterEffect cones point -Y (downward) in world space
-    }
-
-    if (footAnchorRRef.current && thrusterRRef.current) {
       footAnchorRRef.current.getWorldPosition(_footWPosR);
-      thrusterRRef.current.position.copy(_footWPosR);
+      _footWPosL.add(_footWPosR).multiplyScalar(0.5);
+      thrusterRef.current.position.copy(_footWPosL);
+    } else if (thrusterRef.current && (footAnchorLRef.current || footAnchorRRef.current)) {
+      const fallbackAnchor = footAnchorLRef.current ?? footAnchorRRef.current;
+      fallbackAnchor!.getWorldPosition(_footWPosL);
+      thrusterRef.current.position.copy(_footWPosL);
     }
   });
 
@@ -963,15 +963,8 @@ function CompanionModel({
       <group ref={groupRef}>
         <primitive object={scene} />
       </group>
-      {/* Thrusters are siblings of the robot group so their position tracks heel world coords
-          and their scale is updated each frame via thrusterLRef.current.scale in useFrame */}
-      <group ref={thrusterLRef}>
-        <JetThrusterEffect
-          intensityRef={thrusterIntensityRef}
-          reducedMotion={reducedMotion}
-        />
-      </group>
-      <group ref={thrusterRRef}>
+      {/* Single united jet thruster centered directly beneath the robot's boots */}
+      <group ref={thrusterRef}>
         <JetThrusterEffect
           intensityRef={thrusterIntensityRef}
           reducedMotion={reducedMotion}
